@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doubles"
+version = "0.1.0"
+description = "Sorts a pile of photos by who is in them, and hands each person their own. Runs entirely on your computer."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi>=0.110",
+  "numpy>=1.26",
+  "opencv-python-headless>=4.9",
+  "pillow>=10.3",
+  "pillow-heif>=0.16",
+  "python-multipart>=0.0.9",
+  "segno>=1.6",
+  "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+doubles = "doubles.__main__:main"
+
+[tool.setuptools]
+packages = ["doubles", "doubles.static", "doubles.static.fonts"]
+
+[tool.setuptools.package-data]
+"doubles.static" = ["*"]
+"doubles.static.fonts" = ["*"]

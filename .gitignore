@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+# Photos, face data and downloaded models never belong in git
+/data/
+*.onnx

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doubles</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="mark" href="#/">Doubles</a>
+  <nav aria-label="Views"><a href="#/" data-tab="people">People</a><a href="#/photos" data-tab="photos">All photos</a></nav>
+  <div class="bar-actions">
+    <a class="btn quiet" id="export" href="/api/zip" download hidden>Download everyone</a>
+    <button class="btn" id="add">Add photos</button>
+  </div>
+</header>
+<div id="status" role="status" hidden></div>
+<main id="main"></main>
+<input type="file" id="files" accept="image/*,.heic,.heif" multiple hidden>
+<input type="file" id="folder" webkitdirectory hidden>
+<div id="drop" hidden><p>Drop to add these photos</p></div>
+<dialog id="dialog"></dialog>
+<dialog id="viewer" aria-label="Photo"></dialog>
+<div id="toast" role="alert" hidden></div>
+</body>
+</html>
