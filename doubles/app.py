@@ -1,15 +1,21 @@
-"""The web app: an owner's side (this computer only) and share links for guests."""
+"""The web app. Three audiences:
+
+  /, /api/   the owner, on the computer running Doubles
+  /w/        anyone on the same network, view and download only, can be turned off
+  /s/<token> whoever has a person's private link, only that person's photos
+"""
 
 import io
 import ipaddress
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlsplit
 
 import segno
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -30,6 +36,10 @@ class Merge(BaseModel):
     into: int
 
 
+class Network(BaseModel):
+    open: bool
+
+
 class Move(BaseModel):
     person_id: int | None = None  # None means "someone new"
 
@@ -42,7 +52,18 @@ def _is_loopback(host: str) -> bool:
     return ip.is_loopback or bool(getattr(ip, "ipv4_mapped", None) and ip.ipv4_mapped.is_loopback)
 
 
-def create_app(library: Library, share_base: str, lan: bool) -> FastAPI:
+def _is_address(host: str) -> bool:
+    """True for IP addresses and .local names, which no website can point at us."""
+    if host in LOCAL_NAMES or host.endswith(".local"):
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def create_app(library: Library, share_base: Callable[[], str], lan: bool) -> FastAPI:
     db = library.db
 
     @asynccontextmanager
@@ -55,20 +76,28 @@ def create_app(library: Library, share_base: str, lan: bool) -> FastAPI:
 
     @app.middleware("http")
     async def owner_only(request: Request, call_next):
-        """Guests on the network reach share links and nothing else.
+        """Guests on the network reach /w/ and share links, and nothing else.
 
         The Host and Origin checks stop other websites open in the owner's
         browser from reaching the app (DNS rebinding and cross-site posts).
         """
         path = request.url.path
-        if not path.startswith(("/s/", "/static/")):
+        host = request.url.hostname or ""
+        if path.startswith("/w/"):
+            if not _is_address(host):
+                return JSONResponse({"detail": "Open this page by its address"}, 403)
+            if path != "/w/" and not is_open():
+                return JSONResponse({"detail": "Photos aren't being shared right now"}, 403)
+        elif not path.startswith(("/s/", "/static/")):
             origin = request.headers.get("origin")
             allowed = (
                 request.client is not None
                 and _is_loopback(request.client.host)
-                and request.url.hostname in LOCAL_NAMES
+                and host in LOCAL_NAMES
                 and (origin is None or urlsplit(origin).netloc == request.headers.get("host"))
             )
+            if not allowed and path == "/" and _is_address(host):
+                return RedirectResponse("/w/", 302, headers={"Cache-Control": "no-store"})
             if not allowed:
                 return JSONResponse({"detail": "Only available on the computer running Doubles"}, 403)
         response = await call_next(request)
@@ -76,9 +105,31 @@ def create_app(library: Library, share_base: str, lan: bool) -> FastAPI:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
-        if path.startswith(("/s/", "/api/")):
+        if path.startswith(("/s/", "/w/", "/api/")):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
+
+    def is_open() -> bool:
+        return lan and db.setting("network_open", "1") == "1"
+
+    def list_people():
+        people: dict = {}
+        for f in db.all("SELECT id, photo_id, person_id FROM faces WHERE person_id IS NOT NULL"
+                        " ORDER BY quality DESC"):
+            people.setdefault(f["person_id"], []).append(f)
+        listing = [{"id": p["id"], "name": p["name"], "label": library.person_label(p),
+                    "share_url": share_url(p["share_token"]),
+                    # Faces are sorted best first, so the first one is the cover.
+                    "cover": people[p["id"]][0]["id"],
+                    "photo_ids": list(dict.fromkeys(f["photo_id"] for f in people[p["id"]]))}
+                   for p in db.all("SELECT * FROM people") if p["id"] in people]
+        listing.sort(key=lambda p: (-len(p["photo_ids"]), p["id"]))
+        return listing
+
+    def qr_code(url: str):
+        buf = io.BytesIO()
+        segno.make(url, micro=False).save(buf, kind="svg", scale=5, border=2, dark="#1b2150", light="#fff")
+        return Response(buf.getvalue(), media_type="image/svg+xml")
 
     def person_or_404(person_id: int):
         row = db.one("SELECT * FROM people WHERE id = ?", (person_id,))
@@ -93,7 +144,7 @@ def create_app(library: Library, share_base: str, lan: bool) -> FastAPI:
         return row
 
     def share_url(token):
-        return f"{share_base}/s/{token}" if token else None
+        return f"{share_base()}/s/{token}" if token else None
 
     def photo_file(row, size: str):
         if size == "original":
@@ -122,25 +173,16 @@ def create_app(library: Library, share_base: str, lan: bool) -> FastAPI:
     @app.get("/api/state")
     def state():
         faces: dict = {}
-        people: dict = {}
         for f in db.all("SELECT id, photo_id, person_id, ignored, x, y, w, h, quality FROM faces"
                         " ORDER BY quality DESC"):
             faces.setdefault(f["photo_id"], []).append(
                 {"id": f["id"], "person_id": f["person_id"], "ignored": bool(f["ignored"]),
                  "box": [f["x"], f["y"], f["w"], f["h"]]})
-            if f["person_id"] is not None:
-                people.setdefault(f["person_id"], []).append(f)
         photos = [{"id": p["id"], "filename": p["filename"], "status": p["status"],
                    "width": p["width"], "height": p["height"], "faces": faces.get(p["id"], [])}
                   for p in db.all("SELECT * FROM photos ORDER BY COALESCE(taken_at, '9999'), id")]
-        listing = [{"id": p["id"], "name": p["name"], "label": library.person_label(p),
-                    "share_url": share_url(p["share_token"]),
-                    # Faces are sorted best first, so the first one is the cover.
-                    "cover": people[p["id"]][0]["id"],
-                    "photo_ids": list(dict.fromkeys(f["photo_id"] for f in people[p["id"]]))}
-                   for p in db.all("SELECT * FROM people") if p["id"] in people]
-        listing.sort(key=lambda p: (-len(p["photo_ids"]), p["id"]))
-        return {"people": listing, "photos": photos, "lan": lan,
+        return {"people": list_people(), "photos": photos, "lan": lan,
+                "open": is_open(), "network_url": share_base(),
                 "pending": sum(p["status"] == "pending" for p in photos),
                 "error": library.engine_error}
 
@@ -250,9 +292,16 @@ def create_app(library: Library, share_base: str, lan: bool) -> FastAPI:
         url = share_url(person_or_404(person_id)["share_token"])
         if not url:
             raise HTTPException(404)
-        buf = io.BytesIO()
-        segno.make(url, micro=False).save(buf, kind="svg", scale=5, border=2, dark="#1b2150", light="#fff")
-        return Response(buf.getvalue(), media_type="image/svg+xml")
+        return qr_code(url)
+
+    @app.put("/api/network")
+    def set_network(body: Network):
+        db.set_setting("network_open", "1" if body.open else "0")
+        return {}
+
+    @app.get("/api/network/qr.svg")
+    def network_qr():
+        return qr_code(share_base())
 
     @app.get("/api/people/{person_id}/zip")
     def person_zip(person_id: int):
@@ -262,6 +311,37 @@ def create_app(library: Library, share_base: str, lan: bool) -> FastAPI:
     @app.get("/api/zip")
     def everyone_zip():
         return zip_file(db.all("SELECT * FROM people ORDER BY id"), "Photos by person")
+
+    # ---- anyone on the network (the middleware checks it's turned on) ----
+
+    @app.get("/w/")
+    def network_page():
+        return FileResponse(STATIC / "network.html")
+
+    @app.get("/w/data")
+    def network_data():
+        return {"people": [{k: p[k] for k in ("id", "label", "cover", "photo_ids")} for p in list_people()],
+                "photos": [dict(p) for p in db.all(
+                    "SELECT id, filename, width, height FROM photos"
+                    " ORDER BY COALESCE(taken_at, '9999'), id")]}
+
+    @app.get("/w/photos/{photo_id}/{size}")
+    def network_photo(photo_id: int, size: str):
+        return owner_photo(photo_id, size)
+
+    @app.get("/w/faces/{face_id}.jpg")
+    def network_face(face_id: int):
+        if not db.one("SELECT 1 FROM faces WHERE id = ? AND person_id IS NOT NULL", (face_id,)):
+            raise HTTPException(404)
+        return face(face_id)
+
+    @app.get("/w/people/{person_id}/zip")
+    def network_person_zip(person_id: int):
+        return person_zip(person_id)
+
+    @app.get("/w/zip")
+    def network_zip():
+        return everyone_zip()
 
     # ---- share links -----------------------------------------------------
 

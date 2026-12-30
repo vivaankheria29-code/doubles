@@ -62,3 +62,21 @@ export function openViewer(photos, index, src, { overlay, side } = {}) {
     photos = list; i = at; show();
   } };
 }
+
+/** Everyone's envelopes, with people seen only once kept apart. */
+export function envelopeWall(people, photosOf, src, faceImg, unnamed) {
+  const envelope = (p) => h("a", { className: "envelope", href: `#/person/${p.id}` },
+    h("div", { className: "peek" }, photosOf(p).slice(0, 3).map((x) => h("img", { src: src(x, "thumb"), alt: "", loading: "lazy" }))),
+    h("div", { className: "pocket" },
+      h("div", { className: "window" }, faceImg(p.cover)),
+      h("div", { className: "label" },
+        h("span", { className: p.name || !unnamed ? "who" : "who unnamed" }, p.name || unnamed || p.label),
+        h("span", { className: "count" }, plural(p.photo_ids.length, "photo")))));
+  const several = people.filter((p) => p.photo_ids.length > 1);
+  const once = people.filter((p) => p.photo_ids.length === 1);
+  return h("div", {},
+    h("h1", {}, unnamed ? plural(people.length, "person", "people") : "Find yourself"),
+    h("div", { className: "envelopes" }, (several.length ? several : once).map(envelope)),
+    several.length && once.length ? [h("h2", { className: "section" }, "Seen in one photo"),
+      h("div", { className: "envelopes small" }, once.map(envelope))] : null);
+}

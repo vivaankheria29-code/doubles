@@ -49,7 +49,7 @@ def photo(*who):
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(Library(tmp_path, FakeEngine), "http://192.168.1.5:8000", True)
+    app = create_app(Library(tmp_path, FakeEngine), lambda: "http://192.168.1.5:8000", True)
     with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 5000)) as c:
         c.guest = TestClient(app, base_url="http://192.168.1.5", client=("192.168.1.9", 5000))
         yield c
@@ -127,11 +127,41 @@ def test_guest_sees_only_their_photos(client):
 
 
 def test_owner_side_is_private(client):
-    for path in ("/", "/api/state", "/api/zip"):
+    assert client.guest.get("/", follow_redirects=False).headers["location"] == "/w/"
+    for path in ("/api/state", "/api/zip", "/api/network/qr.svg"):
         assert client.guest.get(path).status_code == 403
     assert client.get("/api/state", headers={"host": "evil.example"}).status_code == 403
     assert client.post("/api/retry", headers={"origin": "http://evil.example"}).status_code == 403
     assert client.post("/api/retry", headers={"origin": "http://localhost"}).status_code == 200
+
+
+def test_anyone_on_network_can_download_but_not_change(client):
+    s = add(client, photo("ana"), photo("ana", "ben"), photo())
+    pid, photo_id = s["people"][0]["id"], s["photos"][0]["id"]
+    client.post(f"/api/people/{pid}/share")
+    g = client.guest
+    data = g.get("/w/data")
+    assert len(data.json()["photos"]) == 3 and "share_url" not in data.text
+    paths = ["/w/data", f"/w/photos/{photo_id}/original", f"/w/faces/{s['people'][0]['cover']}.jpg",
+             f"/w/people/{pid}/zip", "/w/zip"]
+    assert all(g.get(p).status_code == 200 for p in paths)
+    # Browsing only: every change is refused, including turning sharing on.
+    assert g.delete(f"/api/photos/{photo_id}").status_code == 403
+    assert g.patch(f"/api/people/{pid}", json={"name": "x"}).status_code == 403
+    assert g.put("/api/network", json={"open": True}).status_code == 403
+    assert g.get("/w/data", headers={"host": "evil.example"}).status_code == 403
+
+    client.put("/api/network", json={"open": False})
+    assert all(g.get(p).status_code == 403 for p in paths)
+    assert g.get("/w/").status_code == 200  # the page explains that sharing is off
+    assert not client.get("/api/state").json()["open"]
+
+
+def test_private_mode_never_opens(tmp_path):
+    app = create_app(Library(tmp_path, FakeEngine), lambda: "http://localhost:8000", False)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 5000)) as c:
+        c.put("/api/network", json={"open": True})
+        assert c.get("/w/data").status_code == 403
 
 
 def test_delete_photo_cleans_up(client, tmp_path):

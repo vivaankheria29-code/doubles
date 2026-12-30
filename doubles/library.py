@@ -6,6 +6,7 @@ import logging
 import re
 import tempfile
 import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -237,6 +238,13 @@ class Library:
 
     def build_zip(self, people) -> Path:
         """Write a ZIP of originals; several people get one folder each."""
+        # Cancelled downloads can leave their ZIP behind.
+        for old in (self.root / "tmp").glob("*.zip"):
+            try:
+                if time.time() - old.stat().st_mtime > 6 * 3600:
+                    old.unlink()
+            except OSError:
+                pass  # still being sent, or already gone
         folders: set = set()
         out = tempfile.NamedTemporaryFile(dir=self.root / "tmp", suffix=".zip", delete=False)
         try:

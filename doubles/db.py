@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS faces (
   quality REAL NOT NULL,
   embedding BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo_id);
 CREATE INDEX IF NOT EXISTS faces_person ON faces(person_id);
 """
@@ -61,6 +62,14 @@ class Database:
     def one(self, sql, args=()):
         with self._lock:
             return self._conn.execute(sql, args).fetchone()
+
+    def setting(self, key, default):
+        row = self.one("SELECT value FROM settings WHERE key = ?", (key,))
+        return row["value"] if row else default
+
+    def set_setting(self, key, value):
+        with self.tx() as c:
+            c.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
 
     def close(self):
         with self._lock:

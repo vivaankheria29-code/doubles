@@ -1,6 +1,6 @@
 # Doubles
 
-Add a pile of photos. Doubles finds each person in them and fills an envelope with every photo they're in, ready to hand out. It runs in your browser and everything stays on your computer.
+Add a pile of photos. Doubles finds each person in them and fills an envelope with every photo they're in, ready to hand out. It runs on your computer, and anyone on the same Wi-Fi can download their photos from their own browser.
 
 ## Run it
 
@@ -17,9 +17,15 @@ Your browser opens at http://localhost:8000. The first time you add photos, Doub
 
 ## Hand out photos
 
+**Over Wi-Fi.** While Doubles is running, anyone on the same network can open the address it shows (or scan the QR code under **Wi-Fi: on**), find their envelope and download. They can see and download every photo, but only you can add, name, move or delete. Turn it off from the same button, or start with `doubles --private` so nobody else can connect.
+
+If other devices can't open the address, allow Python through your computer's firewall. Guest and public Wi-Fi often stops devices from reaching each other.
+
+**Yourself.**
+
 - **Download everyone** gives you a ZIP with one folder per person.
 - **Download** on a person gives you a ZIP of just their photos.
-- **Share** makes a private link and QR code. Start with `doubles --lan` so people on your Wi-Fi can open it. Links work while Doubles is running, and you can turn them off.
+- **Share** on a person makes a link to only their photos. Turn Wi-Fi sharing off first if people shouldn't see everyone else's.
 
 Everyone in a group photo gets a copy, always the original file at full quality.
 
@@ -35,7 +41,7 @@ People you've named, corrected or shared are never merged automatically. Recogni
 
 | Option | What it does |
 | --- | --- |
-| `--lan` | Lets people on your network open share links |
+| `--private` | Only this computer can connect |
 | `--port 8000` | Port to run on |
 | `--data ./data` | Where photos, face data and models are kept |
 | `--threshold 0.4` | How alike two faces must be. Raise it if people get mixed together, lower it if they get split. Applies to newly added photos |
@@ -45,8 +51,9 @@ People you've named, corrected or shared are never merged automatically. Recogni
 
 - Photos and face data are stored unencrypted in the data folder. Delete the folder to remove everything.
 - The only thing downloaded is the face models, and nothing is uploaded.
-- With `--lan`, other devices can open share links only. The rest of the app answers only to the computer it runs on.
-- Links use plain HTTP, so use `--lan` on networks you trust.
+- Wi-Fi sharing is on when you first start. There's no password, so anyone on the network can see every photo. On networks you don't trust, use `--private`.
+- Changes can only be made on the computer running Doubles.
+- Pages use plain HTTP, which isn't encrypted on the network.
 - Face data is sensitive, and some places have laws about it. Ask people before sorting their photos.
 
 ## How it works

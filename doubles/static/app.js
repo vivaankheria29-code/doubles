@@ -1,4 +1,4 @@
-import { $, h, plural, photoTable, openViewer } from "./ui.js";
+import { $, h, plural, photoTable, openViewer, envelopeWall } from "./ui.js";
 
 let state = { people: [], photos: [], pending: 0, error: null, lan: false };
 let snapshot = "";
@@ -134,17 +134,6 @@ function renderStatus() {
   if (content) el.replaceChildren(...content);
 }
 
-function envelope(p) {
-  const prints = photosOf(p).slice(0, 3);
-  return h("a", { className: "envelope", href: `#/person/${p.id}` },
-    h("div", { className: "peek" }, prints.map((x) => h("img", { src: src(x, "thumb"), alt: "", loading: "lazy" }))),
-    h("div", { className: "pocket" },
-      h("div", { className: "window" }, faceImg(p.cover)),
-      h("div", { className: "label" },
-        h("span", { className: p.name ? "who" : "who unnamed" }, p.name || "Add a name"),
-        h("span", { className: "count" }, plural(p.photo_ids.length, "photo")))));
-}
-
 function peopleView() {
   if (!state.photos.length) {
     return h("section", { className: "empty" },
@@ -153,7 +142,9 @@ function peopleView() {
       h("h1", {}, "Everyone gets their photos"),
       h("p", {}, "Add the photos from a trip, a party or a wedding. Doubles finds each person and fills an envelope with every photo they're in, ready to hand out."),
       h("button", { className: "btn", onclick: chooseSource }, "Add photos"),
-      h("p", { className: "note" }, "Your photos stay on this computer."));
+      h("p", { className: "note" }, state.open
+        ? "Photos are kept on this computer. Anyone on your Wi-Fi can view and download them until you turn that off."
+        : "Your photos stay on this computer."));
   }
   if (!state.people.length) {
     return h("section", { className: "empty" },
@@ -161,14 +152,7 @@ function peopleView() {
       h("p", {}, state.pending ? "Envelopes appear here as soon as the photos have been looked through."
         : "Try photos where faces are larger and facing the camera."));
   }
-  const several = state.people.filter((p) => p.photo_ids.length > 1);
-  const once = state.people.filter((p) => p.photo_ids.length === 1);
-  const main = several.length ? several : once;
-  return h("div", {},
-    h("h1", {}, plural(state.people.length, "person", "people")),
-    h("div", { className: "envelopes" }, main.map(envelope)),
-    several.length && once.length ? [h("h2", { className: "section" }, "Seen in one photo"),
-      h("div", { className: "envelopes small" }, once.map(envelope))] : null);
+  return envelopeWall(state.people, photosOf, src, faceImg, "Add a name");
 }
 
 function photosView() {
@@ -291,10 +275,28 @@ async function shareDialog(id) {
     h("div", { className: "row tight" }, field, h("button", { className: "btn", onclick: copy }, "Copy")),
     h("p", { className: "note" }, state.lan
       ? "Works for anyone on your Wi-Fi while Doubles is running. They see only the photos this person is in, including new ones."
-      : "This link only opens on this computer. To share over Wi-Fi, restart Doubles with --lan, or send the download instead."),
+      : "This link only opens on this computer. To share over Wi-Fi, restart Doubles without --private, or send the download instead."),
     h("div", { className: "row" }, h("button", { className: "btn quiet", onclick: () => pick(null) }, "Done"),
       h("button", { className: "btn quiet", onclick: () => pick("off") }, "Turn off link"))]);
   if (off) change(() => api("DELETE", `/api/people/${id}/share`), "Link turned off");
+}
+
+function networkDialog() {
+  const set = (open) => change(() => api("PUT", "/api/network", { open }), open ? "Sharing on Wi-Fi" : "Sharing turned off");
+  const close = h("button", { className: "btn quiet", onclick: () => dialog.close() }, "Done");
+  dialog.replaceChildren(...(state.open ? [
+    h("h2", {}, "Anyone on your Wi-Fi can download"),
+    h("img", { className: "qr", src: "/api/network/qr.svg", alt: "QR code for the address" }),
+    h("p", { className: "address" }, state.network_url),
+    h("p", { className: "note" }, "People scan the code or type the address on the same Wi-Fi, find their envelope and download. They can see every photo here, but can't change anything. Keep Doubles running while they do."),
+    h("div", { className: "row" }, close,
+      h("button", { className: "btn quiet", onclick: () => { dialog.close(); set(false); } }, "Turn off")),
+  ] : [
+    h("h2", {}, "Share on your Wi-Fi?"),
+    h("p", {}, "Anyone on the same network will be able to see and download every photo here. They can't change anything."),
+    h("div", { className: "row" },
+      h("button", { className: "btn", onclick: async () => { dialog.close(); await set(true); if (state.open) networkDialog(); } }, "Turn on"), close)]));
+  dialog.showModal();
 }
 
 // ---- start --------------------------------------------------------------
@@ -307,10 +309,13 @@ function render() {
   for (const a of document.querySelectorAll("[data-tab]"))
     a.toggleAttribute("aria-current", (a.dataset.tab === "photos") === photos);
   $("#export").hidden = !state.people.length;
+  $("#network").hidden = !state.lan;
+  $("#network").textContent = state.open ? "Wi-Fi: on" : "Wi-Fi: off";
 }
 
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 $("#add").onclick = chooseSource;
+$("#network").onclick = networkDialog;
 for (const id of ["#files", "#folder"])
   $(id).onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
 
