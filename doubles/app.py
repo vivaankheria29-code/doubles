@@ -1,7 +1,8 @@
 """The web app. Three audiences:
 
-  /, /api/   the owner, on the computer running Doubles
-  /w/        anyone on the same network, view and download only, can be turned off
+  /, /api/   the whole app: the computer running Doubles and, in "full" mode,
+             every device on the same network
+  /w/        the view-and-download page the network gets in "view" mode
   /s/<token> whoever has a person's private link, only that person's photos
 """
 
@@ -10,7 +11,7 @@ import ipaddress
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal
 from urllib.parse import urlsplit
 
 import segno
@@ -37,7 +38,7 @@ class Merge(BaseModel):
 
 
 class Network(BaseModel):
-    open: bool
+    mode: Literal["full", "view", "off"]
 
 
 class Move(BaseModel):
@@ -75,10 +76,10 @@ def create_app(library: Library, share_base: Callable[[], str], lan: bool) -> Fa
     app = FastAPI(title="Doubles", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
-    async def owner_only(request: Request, call_next):
-        """Guests on the network reach /w/ and share links, and nothing else.
+    async def gatekeeper(request: Request, call_next):
+        """Decide what a device may reach, based on the network mode.
 
-        The Host and Origin checks stop other websites open in the owner's
+        The Host and Origin checks stop other websites open in someone's
         browser from reaching the app (DNS rebinding and cross-site posts).
         """
         path = request.url.path
@@ -86,20 +87,23 @@ def create_app(library: Library, share_base: Callable[[], str], lan: bool) -> Fa
         if path.startswith("/w/"):
             if not _is_address(host):
                 return JSONResponse({"detail": "Open this page by its address"}, 403)
-            if path != "/w/" and not is_open():
+            mode = network_mode()
+            if path == "/w/" and mode == "full":
+                return RedirectResponse("/", 302, headers={"Cache-Control": "no-store"})
+            if path != "/w/" and mode == "off":
                 return JSONResponse({"detail": "Photos aren't being shared right now"}, 403)
         elif not path.startswith(("/s/", "/static/")):
             origin = request.headers.get("origin")
-            allowed = (
-                request.client is not None
-                and _is_loopback(request.client.host)
-                and host in LOCAL_NAMES
-                and (origin is None or urlsplit(origin).netloc == request.headers.get("host"))
-            )
+            local = is_host(request)
+            # Only the computer running Doubles can change who gets in.
+            network = (network_mode() == "full" and _is_address(host)
+                       and not (path == "/api/network" and request.method != "GET"))
+            same_site = origin is None or urlsplit(origin).netloc == request.headers.get("host")
+            allowed = (local or network) and same_site
             if not allowed and path == "/" and _is_address(host):
                 return RedirectResponse("/w/", 302, headers={"Cache-Control": "no-store"})
             if not allowed:
-                return JSONResponse({"detail": "Only available on the computer running Doubles"}, 403)
+                return JSONResponse({"detail": "This isn't available from your device"}, 403)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -107,10 +111,17 @@ def create_app(library: Library, share_base: Callable[[], str], lan: bool) -> Fa
             "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
         if path.startswith(("/s/", "/w/", "/api/")):
             response.headers.setdefault("Cache-Control", "no-store")
+        else:
+            # Pages and scripts must be rechecked, or devices keep running old ones.
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
-    def is_open() -> bool:
-        return lan and db.setting("network_open", "1") == "1"
+    def is_host(request: Request) -> bool:
+        return (request.client is not None and _is_loopback(request.client.host)
+                and request.url.hostname in LOCAL_NAMES)
+
+    def network_mode() -> str:
+        return library.network_mode() if lan else "off"
 
     def list_people():
         people: dict = {}
@@ -168,10 +179,10 @@ def create_app(library: Library, share_base: Callable[[], str], lan: bool) -> Fa
     def home():
         return FileResponse(STATIC / "index.html")
 
-    # ---- owner API -------------------------------------------------------
+    # ---- the app's API -------------------------------------------------------
 
     @app.get("/api/state")
-    def state():
+    def state(request: Request):
         faces: dict = {}
         for f in db.all("SELECT id, photo_id, person_id, ignored, x, y, w, h, quality FROM faces"
                         " ORDER BY quality DESC"):
@@ -182,7 +193,7 @@ def create_app(library: Library, share_base: Callable[[], str], lan: bool) -> Fa
                    "width": p["width"], "height": p["height"], "faces": faces.get(p["id"], [])}
                   for p in db.all("SELECT * FROM photos ORDER BY COALESCE(taken_at, '9999'), id")]
         return {"people": list_people(), "photos": photos, "lan": lan,
-                "open": is_open(), "network_url": share_base(),
+                "network": network_mode(), "network_url": share_base(), "host": is_host(request),
                 "pending": sum(p["status"] == "pending" for p in photos),
                 "error": library.engine_error}
 
@@ -296,7 +307,7 @@ def create_app(library: Library, share_base: Callable[[], str], lan: bool) -> Fa
 
     @app.put("/api/network")
     def set_network(body: Network):
-        db.set_setting("network_open", "1" if body.open else "0")
+        db.set_setting("network_mode", body.mode)
         return {}
 
     @app.get("/api/network/qr.svg")
@@ -312,14 +323,15 @@ def create_app(library: Library, share_base: Callable[[], str], lan: bool) -> Fa
     def everyone_zip():
         return zip_file(db.all("SELECT * FROM people ORDER BY id"), "Photos by person")
 
-    # ---- anyone on the network (the middleware checks it's turned on) ----
+    # ---- view-only page (the middleware checks it's turned on) ----
 
     @app.get("/w/")
     def network_page():
         return FileResponse(STATIC / "network.html")
 
     @app.get("/w/data")
-    def network_data():
+    def network_data(response: Response):
+        response.headers["X-Doubles-Mode"] = network_mode()
         return {"people": [{k: p[k] for k in ("id", "label", "cover", "photo_ids")} for p in list_people()],
                 "photos": [dict(p) for p in db.all(
                     "SELECT id, filename, width, height FROM photos"

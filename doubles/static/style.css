@@ -141,3 +141,18 @@ dialog { color: var(--ink); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .address { justify-self: center; font: 700 1.375rem/1.2 var(--display); overflow-wrap: anywhere; user-select: all; }
+.modes { display: grid; gap: .75rem; margin: 0; padding: 0; border: 0; }
+.modes legend { font-weight: 600; padding: 0 0 .5rem; }
+.modes label { display: flex; gap: .7rem; cursor: pointer; }
+.modes input { flex: none; width: 1.15rem; height: 1.15rem; margin: .2rem 0 0; accent-color: var(--ink); }
+.modes label > span { display: grid; }
+@media (max-width: 640px) {
+  .bar-actions { flex-wrap: wrap; }
+  #add { order: -1; flex-basis: 100%; }
+  .viewer-top { padding: .5rem .75rem; }
+  .viewer-name { flex-basis: 100%; }
+  .viewer-top .btn { flex: 1; padding: 0 .6rem; }
+}
+/* Tags must never catch a tap meant for the face behind them. */
+.face span { pointer-events: none; }
+@media (max-width: 640px) { .face span { font-size: .6875rem; padding: 0 .2rem; } }

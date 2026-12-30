@@ -1,6 +1,6 @@
 # Doubles
 
-Add a pile of photos. Doubles finds each person in them and fills an envelope with every photo they're in, ready to hand out. It runs on your computer, and anyone on the same Wi-Fi can download their photos from their own browser.
+Add a pile of photos. Doubles finds each person in them and fills an envelope with every photo they're in, ready to hand out. It runs on your computer, and anyone on the same Wi-Fi can use it from their own browser.
 
 ## Run it
 
@@ -17,7 +17,9 @@ Your browser opens at http://localhost:8000. The first time you add photos, Doub
 
 ## Hand out photos
 
-**Over Wi-Fi.** While Doubles is running, anyone on the same network can open the address it shows (or scan the QR code under **Wi-Fi: on**), find their envelope and download. They can see and download every photo, but only you can add, name, move or delete. Turn it off from the same button, or start with `doubles --private` so nobody else can connect.
+**Over Wi-Fi.** While Doubles is running, anyone on the same network can open the address it shows (or scan the QR code under **Wi-Fi: on**) and use the whole app: add photos, name people, fix mistakes, delete and download. Everyone works on the same photos and sees each other's changes within a few seconds.
+
+On the computer running Doubles, the same button lets you switch others to view and download only, or to nothing. Start with `doubles --private` so no other device can connect at all.
 
 If other devices can't open the address, allow Python through your computer's firewall. Guest and public Wi-Fi often stops devices from reaching each other.
 
@@ -25,7 +27,7 @@ If other devices can't open the address, allow Python through your computer's fi
 
 - **Download everyone** gives you a ZIP with one folder per person.
 - **Download** on a person gives you a ZIP of just their photos.
-- **Share** on a person makes a link to only their photos. Turn Wi-Fi sharing off first if people shouldn't see everyone else's.
+- **Share** on a person makes a link to only their photos. Set Wi-Fi to **Nothing** first if people shouldn't see everyone else's.
 
 Everyone in a group photo gets a copy, always the original file at full quality.
 
@@ -51,8 +53,8 @@ People you've named, corrected or shared are never merged automatically. Recogni
 
 - Photos and face data are stored unencrypted in the data folder. Delete the folder to remove everything.
 - The only thing downloaded is the face models, and nothing is uploaded.
-- Wi-Fi sharing is on when you first start. There's no password, so anyone on the network can see every photo. On networks you don't trust, use `--private`.
-- Changes can only be made on the computer running Doubles.
+- Wi-Fi access is on when you first start. There's no password, so anyone on the network can see, change and delete every photo in Doubles. On networks you don't trust, use `--private`.
+- Deleting in Doubles never touches the files you added from, so keep your originals.
 - Pages use plain HTTP, which isn't encrypted on the network.
 - Face data is sensitive, and some places have laws about it. Ask people before sorting their photos.
 

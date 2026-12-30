@@ -39,6 +39,8 @@ function render() {
 async function refresh() {
   try {
     const res = await fetch("/w/data");
+    // Full access was turned back on, so /w/ no longer applies.
+    if (res.ok && res.headers.get("X-Doubles-Mode") === "full") return location.replace("/");
     if (res.ok) { data = await res.json(); problem = null; }
     else problem = ["Photos aren't being shared right now", "Ask the person running Doubles to turn Wi-Fi sharing on."];
   } catch {

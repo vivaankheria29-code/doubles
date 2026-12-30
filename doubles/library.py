@@ -80,6 +80,12 @@ class Library:
     def retry(self):
         self._wake.set()
 
+    def network_mode(self) -> str:
+        """What other devices may do: "full", "view" or "off"."""
+        # Respect sharing having been turned off in an earlier version.
+        default = "off" if self.db.setting("network_open", "1") == "0" else "full"
+        return self.db.setting("network_mode", default)
+
     # ---- adding and removing --------------------------------------------
 
     def add(self, data: bytes, filename: str) -> tuple[int, bool]:

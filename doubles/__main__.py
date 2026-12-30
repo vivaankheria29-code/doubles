@@ -47,9 +47,10 @@ def main():
 
     print(f"\n  Doubles is running at {local}")
     if network:
-        on = library.db.setting("network_open", "1") == "1"
-        print(f"  Anyone on your network can view and download photos at {base()}\n" if on else
-              "  Sharing with your network is turned off. Turn it on from the Wi-Fi button in Doubles.\n")
+        print({"full": f"  Anyone on your network can use it at {base()}\n",
+               "view": f"  Anyone on your network can view and download photos at {base()}\n",
+               "off": "  Other devices can't connect. Change that with the Wi-Fi button in Doubles.\n",
+               }[library.network_mode()])
     else:
         print("  Only this computer can connect.\n")
     if not args.no_browser:

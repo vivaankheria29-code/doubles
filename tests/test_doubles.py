@@ -126,7 +126,39 @@ def test_guest_sees_only_their_photos(client):
     assert guest.get(f"/s/{token}/data").status_code == 404
 
 
-def test_owner_side_is_private(client):
+def test_anyone_on_network_can_use_the_app(client):
+    g = client.guest
+    assert g.get("/", follow_redirects=False).status_code == 200
+    s = add(g, photo("ana"), photo("ben"))
+    assert s["network"] == "full" and not s["host"]
+    a, b = (p["id"] for p in s["people"])
+    origin = {"origin": "http://192.168.1.5"}
+    assert g.patch(f"/api/people/{a}", json={"name": "Ana"}, headers=origin).status_code == 200
+    assert client.get("/api/state").json()["people"][0]["name"] == "Ana"
+    assert g.post(f"/api/people/{b}/merge", json={"into": a}).status_code == 200
+    assert g.delete(f"/api/photos/{s['photos'][0]['id']}").status_code == 200
+    assert g.get("/api/zip").status_code == 200
+    # Who gets in is decided on the computer running Doubles.
+    assert g.put("/api/network", json={"mode": "off"}).status_code == 403
+    # Other websites still can't reach in through a visitor's browser.
+    assert g.get("/api/state", headers={"host": "evil.example"}).status_code == 403
+    assert g.post("/api/retry", headers={"origin": "http://evil.example"}).status_code == 403
+
+
+def test_pages_are_not_served_stale(client):
+    for path in ("/", "/static/app.js"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
+
+
+def test_upgrade_keeps_sharing_off(client, tmp_path):
+    lib = Library(tmp_path / "old", FakeEngine)
+    lib.db.set_setting("network_open", "0")
+    assert lib.network_mode() == "off"
+    lib.close()
+
+
+def test_view_only_mode_hides_the_app(client):
+    client.put("/api/network", json={"mode": "view"})
     assert client.guest.get("/", follow_redirects=False).headers["location"] == "/w/"
     for path in ("/api/state", "/api/zip", "/api/network/qr.svg"):
         assert client.guest.get(path).status_code == 403
@@ -135,7 +167,8 @@ def test_owner_side_is_private(client):
     assert client.post("/api/retry", headers={"origin": "http://localhost"}).status_code == 200
 
 
-def test_anyone_on_network_can_download_but_not_change(client):
+def test_view_only_mode_can_download_but_not_change(client):
+    client.put("/api/network", json={"mode": "view"})
     s = add(client, photo("ana"), photo("ana", "ben"), photo())
     pid, photo_id = s["people"][0]["id"], s["photos"][0]["id"]
     client.post(f"/api/people/{pid}/share")
@@ -148,20 +181,23 @@ def test_anyone_on_network_can_download_but_not_change(client):
     # Browsing only: every change is refused, including turning sharing on.
     assert g.delete(f"/api/photos/{photo_id}").status_code == 403
     assert g.patch(f"/api/people/{pid}", json={"name": "x"}).status_code == 403
-    assert g.put("/api/network", json={"open": True}).status_code == 403
+    assert g.put("/api/network", json={"mode": "full"}).status_code == 403
     assert g.get("/w/data", headers={"host": "evil.example"}).status_code == 403
 
-    client.put("/api/network", json={"open": False})
+    client.put("/api/network", json={"mode": "off"})
     assert all(g.get(p).status_code == 403 for p in paths)
     assert g.get("/w/").status_code == 200  # the page explains that sharing is off
-    assert not client.get("/api/state").json()["open"]
+    assert g.get("/api/state").status_code == 403
+    assert client.get("/api/state").json()["network"] == "off"
 
 
 def test_private_mode_never_opens(tmp_path):
     app = create_app(Library(tmp_path, FakeEngine), lambda: "http://localhost:8000", False)
     with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 5000)) as c:
-        c.put("/api/network", json={"open": True})
+        c.put("/api/network", json={"mode": "full"})
         assert c.get("/w/data").status_code == 403
+        other = TestClient(app, base_url="http://192.168.1.5", client=("192.168.1.9", 5000))
+        assert other.get("/api/state").status_code == 403
 
 
 def test_delete_photo_cleans_up(client, tmp_path):

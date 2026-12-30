@@ -19,7 +19,7 @@ async function api(method, path, body) {
       headers: body ? { "Content-Type": "application/json" } : {} });
   } catch { throw new Error("Doubles isn't responding. Check that it's still running."); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "That didn't work. Try again.");
+  if (!res.ok) throw Object.assign(new Error(typeof data.detail === "string" ? data.detail : "That didn't work. Try again."), { status: res.status });
   return data;
 }
 
@@ -43,20 +43,29 @@ async function change(fn, done) {
 }
 
 let timer;
+const poll = () => (document.hidden && !upload ? null : refresh().catch(() => {}));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
 async function refresh() {
   clearTimeout(timer);
   try {
     const next = await api("GET", "/api/state");
     const text = JSON.stringify(next);
     if (text !== snapshot || !loaded) {
-      state = next; snapshot = text; loaded = true;
+      state = next; loaded = true;
       // Don't pull a name field out from under someone who is typing in it.
-      if (document.activeElement?.id !== "name") render();
+      // The snapshot stays old, so the next refresh draws what was skipped.
+      if (document.activeElement?.id !== "name") { snapshot = text; render(); }
       if (viewer && $("#viewer").open) viewer.replace(viewer.list());
     }
+  } catch (e) {
+    // Access was changed on the computer running Doubles: load what's allowed now.
+    if (e.status === 403) location.replace("/w/");
+    throw e;
   } finally {
     renderStatus();
-    if (state.pending || upload) timer = setTimeout(() => refresh().catch(() => {}), 1200);
+    // Other people may be using the app too, so keep up with their changes.
+    timer = setTimeout(poll, state.pending || upload ? 1200 : 5000);
   }
 }
 
@@ -98,7 +107,7 @@ function chooseSource() {
       h("button", { className: "btn", onclick: () => { dialog.close(); $("#files").click(); } }, "Choose photos"),
       h("button", { className: "btn quiet", onclick: () => { dialog.close(); $("#folder").click(); } }, "Choose a folder"),
       h("button", { className: "btn quiet", onclick: () => dialog.close() }, "Cancel")),
-    h("p", { className: "note" }, "You can also drag photos onto this page. They're copied to Doubles on this computer; your originals stay where they are."));
+    h("p", { className: "note" }, "You can also drag photos onto this page. They're copied to the computer running Doubles; your originals stay where they are."));
   dialog.showModal();
 }
 
@@ -142,9 +151,9 @@ function peopleView() {
       h("h1", {}, "Everyone gets their photos"),
       h("p", {}, "Add the photos from a trip, a party or a wedding. Doubles finds each person and fills an envelope with every photo they're in, ready to hand out."),
       h("button", { className: "btn", onclick: chooseSource }, "Add photos"),
-      h("p", { className: "note" }, state.open
-        ? "Photos are kept on this computer. Anyone on your Wi-Fi can view and download them until you turn that off."
-        : "Your photos stay on this computer."));
+      h("p", { className: "note" }, state.network === "off"
+        ? "Your photos stay on this computer."
+        : "Photos are kept on the computer running Doubles, and anyone on the same Wi-Fi can open them."));
   }
   if (!state.people.length) {
     return h("section", { className: "empty" },
@@ -267,7 +276,12 @@ async function shareDialog(id) {
   const field = h("input", { value: out.share_url, readOnly: true, "aria-label": "Link", onfocus: (e) => e.target.select() });
   const copy = async (e) => {
     try { await navigator.clipboard.writeText(out.share_url); e.target.textContent = "Copied"; }
-    catch { field.focus(); toast("Press Ctrl+C or ⌘C to copy"); }
+    catch {
+      // Browsers only offer the clipboard API on localhost or HTTPS.
+      field.select();
+      if (document.execCommand("copy")) e.target.textContent = "Copied";
+      else toast("Select the link and copy it");
+    }
   };
   const off = await ask((pick) => [
     h("h2", {}, `Share with ${p.label}`),
@@ -281,22 +295,31 @@ async function shareDialog(id) {
   if (off) change(() => api("DELETE", `/api/people/${id}/share`), "Link turned off");
 }
 
+const MODES = [
+  ["full", "Use the whole app", "Add, name, move, delete and download photos, the same as here."],
+  ["view", "View and download only", "Find themselves and download. They can't change anything."],
+  ["off", "Nothing", "Only this computer can use Doubles. Links you made with Share still open."],
+];
+
 function networkDialog() {
-  const set = (open) => change(() => api("PUT", "/api/network", { open }), open ? "Sharing on Wi-Fi" : "Sharing turned off");
-  const close = h("button", { className: "btn quiet", onclick: () => dialog.close() }, "Done");
-  dialog.replaceChildren(...(state.open ? [
-    h("h2", {}, "Anyone on your Wi-Fi can download"),
-    h("img", { className: "qr", src: "/api/network/qr.svg", alt: "QR code for the address" }),
-    h("p", { className: "address" }, state.network_url),
-    h("p", { className: "note" }, "People scan the code or type the address on the same Wi-Fi, find their envelope and download. They can see every photo here, but can't change anything. Keep Doubles running while they do."),
-    h("div", { className: "row" }, close,
-      h("button", { className: "btn quiet", onclick: () => { dialog.close(); set(false); } }, "Turn off")),
-  ] : [
-    h("h2", {}, "Share on your Wi-Fi?"),
-    h("p", {}, "Anyone on the same network will be able to see and download every photo here. They can't change anything."),
-    h("div", { className: "row" },
-      h("button", { className: "btn", onclick: async () => { dialog.close(); await set(true); if (state.open) networkDialog(); } }, "Turn on"), close)]));
-  dialog.showModal();
+  const on = state.network !== "off";
+  const choose = async (mode) => {
+    await change(() => api("PUT", "/api/network", { mode }));
+    networkDialog();
+  };
+  dialog.replaceChildren(...[
+    h("h2", {}, on ? "Open Doubles on another device" : "Other devices can't connect"),
+    on && h("img", { className: "qr", src: "/api/network/qr.svg", alt: "QR code for the address" }),
+    on && h("p", { className: "address" }, state.network_url),
+    on && h("p", { className: "note" }, "On the same Wi-Fi, scan the code or type the address into any browser."),
+    state.host && h("fieldset", { className: "modes" },
+      h("legend", {}, "People on your Wi-Fi can"),
+      MODES.map(([mode, title, text]) => h("label", {},
+        h("input", { type: "radio", name: "mode", checked: state.network === mode, onchange: () => choose(mode) }),
+        h("span", {}, h("strong", {}, title), h("span", { className: "note" }, text))))),
+    h("div", { className: "row" }, h("button", { className: "btn", onclick: () => dialog.close() }, "Done")),
+  ].filter(Boolean));
+  if (!dialog.open) dialog.showModal();
 }
 
 // ---- start --------------------------------------------------------------
@@ -310,7 +333,7 @@ function render() {
     a.toggleAttribute("aria-current", (a.dataset.tab === "photos") === photos);
   $("#export").hidden = !state.people.length;
   $("#network").hidden = !state.lan;
-  $("#network").textContent = state.open ? "Wi-Fi: on" : "Wi-Fi: off";
+  $("#network").textContent = state.network === "off" ? "Wi-Fi: off" : "Wi-Fi: on";
 }
 
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
